@@ -1,0 +1,84 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A user of the platform, either a customer or a tailor.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["customer", "tailor"] },
+        "city": { "type": "string" },
+        "avatar": { "type": "string" },
+        "bio": { "type": "string" }
+      },
+      "required": ["uid", "name", "email", "role"]
+    },
+    "DesignRequest": {
+      "title": "Design Request",
+      "description": "A request created by a customer for a bespoke outfit.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string" },
+        "fabricImageUrl": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "bidding", "accepted", "completed"] },
+        "suggestedDesigns": { "type": "array", "items": { "type": "string" } },
+        "selectedDesignUrl": { "type": "string" },
+        "city": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerId", "fabricImageUrl", "status", "city"]
+    },
+    "Bid": {
+      "title": "Bid",
+      "description": "A bid placed by a tailor on a design request.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "tailorId": { "type": "string" },
+        "tailorName": { "type": "string" },
+        "amount": { "type": "number" },
+        "deliveryDate": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "message": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "tailorId", "amount", "status"]
+    },
+    "FabricItem": {
+      "title": "Fabric Item",
+      "description": "A fabric listing in the marketplace.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "price": { "type": "number" },
+        "imageUrl": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" }
+      },
+      "required": ["name", "price", "imageUrl"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "designRequests/{requestId}": {
+      "schema": "DesignRequest",
+      "description": "Requests for designs and tailoring"
+    },
+    "bids/{bidId}": {
+      "schema": "Bid",
+      "description": "Bids from tailors on requests"
+    },
+    "fabrics/{fabricId}": {
+      "schema": "FabricItem",
+      "description": "Marketplace fabric items"
+    }
+  }
+}

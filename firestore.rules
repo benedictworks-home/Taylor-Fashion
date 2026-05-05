@@ -1,0 +1,166 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net - Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Admin email from runtime: benedict.c.work@gmail.com
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == 'benedict.c.work@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- User Rules ---
+    match /users/{userId} {
+      // Allow getting own profile even if it doesn't exist yet
+      // Allow public to see tailor profiles
+      allow get: if isValidId(userId) && (
+        isOwner(userId) || 
+        (resource != null && resource.data.role == 'tailor') ||
+        isAdmin()
+      );
+      
+      // Allow listing for discovery - must be signed in or filtering for tailors
+      allow list: if isSignedIn() || (
+        // Public list must only target tailors
+        request.query.limit <= 100 &&
+        resource.data.role == 'tailor'
+      );
+      
+      allow create: if isOwner(userId) && 
+                      isValidId(userId) &&
+                      isValidUser(incoming()) &&
+                      incoming().uid == userId;
+                      
+      allow update: if (isOwner(userId) || isAdmin()) && 
+                      isValidUser(incoming()) &&
+                      incoming().uid == existing().uid &&
+                      incoming().role == existing().role && (
+                        isAdmin() || (
+                          // Action: Profile Update
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'city', 'avatar', 'bio', 'completedProjects', 'rating', 'specialization', 'availability'])
+                        )
+                      );
+    }
+
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() <= 128 &&
+             data.name is string && data.name.size() <= 200 &&
+             data.email is string && data.email.size() <= 200 &&
+             data.role in ['customer', 'tailor'];
+    }
+
+    // --- DesignRequest Rules ---
+    match /designRequests/{requestId} {
+      allow read: if isSignedIn() && isValidId(requestId);
+      allow list: if isSignedIn() && (
+        resource.data.customerId == request.auth.uid || 
+        resource.data.city == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.city
+      );
+      
+      allow create: if isSignedIn() && 
+                      isValidId(requestId) &&
+                      isOwner(incoming().customerId) &&
+                      isValidDesignRequest(incoming()) &&
+                      exists(/databases/$(database)/documents/users/$(request.auth.uid));
+                      
+      allow update: if isSignedIn() && 
+                      isValidId(requestId) &&
+                      isValidDesignRequest(incoming()) && (
+                        isAdmin() || (
+                          // Action: Customer edits or selects design
+                          (isOwner(existing().customerId) && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'selectedDesignUrl', 'status', 'updatedAt'])) ||
+                          // Action: Status transition (Atomic update logic would be here if needed)
+                          (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                        )
+                      );
+      
+      allow delete: if isAdmin();
+    }
+
+    function isValidDesignRequest(data) {
+      return data.customerId is string && data.customerId.size() <= 128 &&
+             data.fabricImageUrl is string && data.fabricImageUrl.size() <= 1000 &&
+             data.status in ['pending', 'bidding', 'accepted', 'completed'] &&
+             data.city is string && data.city.size() <= 100;
+    }
+
+    // --- Bid Rules ---
+    match /bids/{bidId} {
+      allow read: if isSignedIn() && isValidId(bidId);
+      allow list: if isSignedIn() && (
+        resource.data.tailorId == request.auth.uid || 
+        get(/databases/$(database)/documents/designRequests/$(resource.data.requestId)).data.customerId == request.auth.uid
+      );
+      
+      allow create: if isSignedIn() && 
+                      isValidId(bidId) &&
+                      isOwner(incoming().tailorId) &&
+                      isValidBid(incoming()) &&
+                      exists(/databases/$(database)/documents/designRequests/$(incoming().requestId));
+                      
+      allow update: if isSignedIn() && 
+                      isValidId(bidId) &&
+                      isValidBid(incoming()) && (
+                        isAdmin() || (
+                          // Action: Tailor edits bid
+                          (isOwner(existing().tailorId) && existing().status == 'pending' && incoming().diff(existing()).affectedKeys().hasOnly(['amount', 'message', 'deliveryDate'])) ||
+                          // Action: Customer accepts/rejects bid
+                          (get(/databases/$(database)/documents/designRequests/$(existing().requestId)).data.customerId == request.auth.uid && 
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+                        )
+                      );
+    }
+
+    function isValidBid(data) {
+      return data.requestId is string && data.requestId.size() <= 128 &&
+             data.tailorId is string && data.tailorId.size() <= 128 &&
+             data.amount is number && data.amount > 0 &&
+             data.status in ['pending', 'accepted', 'rejected'];
+    }
+
+    // --- FabricItem Rules ---
+    match /fabrics/{fabricId} {
+      allow read: if true; // Publicly viewable
+      allow write: if isAdmin(); // Only admins can manage marketplace for now
+    }
+
+    // --- Reviews Rules ---
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isSignedIn() && 
+                      isValidId(reviewId) &&
+                      isOwner(incoming().customerId) &&
+                      isValidReview(incoming());
+      allow update, delete: if isAdmin();
+    }
+
+    function isValidReview(review) {
+      return review.customerId is string &&
+             review.tailorId is string &&
+             review.rating is number && review.rating >= 1 && review.rating <= 5;
+    }
+  }
+}
